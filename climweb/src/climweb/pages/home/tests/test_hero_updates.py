@@ -178,6 +178,21 @@ class HeroUpdatesTests(WagtailPageTestCase):
         self.assertNotIn('data-glide-el="controls"', html)
         self.assertNotIn("hero-update-pause", html)
 
+    def test_multiple_slides_have_side_arrows_without_bottom_navigation(self):
+        news = self.news(-1)
+        event = self.event(1)
+        self.manual(news, event)
+
+        html = render_to_string(
+            "home/section/hero_updates_widget.html",
+            {"hero_updates": self.home.get_hero_updates()},
+        )
+
+        self.assertIn("Previous update", html)
+        self.assertIn("Next update", html)
+        self.assertNotIn('data-glide-el="controls[nav]"', html)
+        self.assertNotIn("hero-update-controls", html)
+
     @override_settings(IS_METEOROLOGICAL=True)
     def test_homepage_replaces_product_hero_and_renders_update_controls(self):
         self.news(-1)
