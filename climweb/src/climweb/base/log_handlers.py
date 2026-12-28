@@ -18,10 +18,15 @@ from django.core.cache import cache
 from django.core.mail import mail_admins
 
 CACHE_PREFIX = "admin-error-email"
+# Wait after a failed send. Sending blocks the request, so retrying on every
+# error during a mail outage would slow the whole site
+RETRY_SECONDS = 60
 # Redis may be the thing that is broken, so keep a per-process fallback
 _local_last_sent: dict[str, float] = {}
 
-_URL_PASSWORD = re.compile(r"([a-z][a-z0-9+.-]*://[^:/\s'\"]*:)[^@\s'\"]+@", re.IGNORECASE)
+# Runs to the last "@" of the token, because an unencoded password may itself
+# hold "@", quotes or "/". Masking too much is safer than leaking part of one
+_URL_PASSWORD = re.compile(r"([a-z][a-z0-9+.-]*://[^:/\s'\"]*:)\S*@", re.IGNORECASE)
 _VARIABLE_PARTS = re.compile(r"'[^']*'|\"[^\"]*\"|0x[0-9a-fA-F]+|\d+")
 
 
@@ -47,10 +52,15 @@ def fingerprint(record: logging.LogRecord) -> str:
 class ThrottledAdminEmailHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            suppressed = self._claim_send(fingerprint(record))
+            key = fingerprint(record)
+            suppressed = self._claim_send(key)
             if suppressed is None:
                 return
-            mail_admins(self._subject(record), self._body(record, suppressed), fail_silently=True)
+            try:
+                mail_admins(self._subject(record), self._body(record, suppressed), fail_silently=False)
+            except Exception:
+                self._release_claim(key, suppressed)
+                raise
         except Exception:
             # A logging handler must never break the request it is reporting on
             self.handleError(record)
@@ -61,23 +71,52 @@ class ThrottledAdminEmailHandler(logging.Handler):
         otherwise the number of repeats suppressed since the last email.
         """
         interval = settings.ADMIN_ERROR_EMAIL_INTERVAL_SECONDS
-        sent_key = f"{CACHE_PREFIX}:sent:{key}"
-        count_key = f"{CACHE_PREFIX}:count:{key}"
+        now = time.monotonic()
         try:
             # add() is atomic, so only one gunicorn worker wins the right to send
-            if cache.add(sent_key, 1, interval):
-                suppressed = cache.get(count_key, 0)
-                cache.delete(count_key)
-                return suppressed
-            cache.add(count_key, 0, interval * 24)
-            cache.incr(count_key)
-            return None
+            claimed = cache.add(f"{CACHE_PREFIX}:sent:{key}", 1, interval)
         except Exception:
-            now = time.monotonic()
             if now - _local_last_sent.get(key, float("-inf")) < interval:
                 return None
             _local_last_sent[key] = now
             return 0
+
+        if not claimed:
+            self._count_repeat(key, interval)
+            return None
+        # remembered locally too, in case Redis goes away before the next one
+        _local_last_sent[key] = now
+        return self._take_repeat_count(key)
+
+    def _count_repeat(self, key: str, interval: int) -> None:
+        """Best effort: a lost count must never turn into an extra email."""
+        count_key = f"{CACHE_PREFIX}:count:{key}"
+        try:
+            cache.add(count_key, 0, interval * 24)
+            # raises if the sending worker deleted the key in between
+            cache.incr(count_key)
+        except Exception:
+            pass
+
+    def _take_repeat_count(self, key: str) -> int:
+        count_key = f"{CACHE_PREFIX}:count:{key}"
+        try:
+            count = cache.get(count_key, 0)
+            cache.delete(count_key)
+            return count
+        except Exception:
+            return 0
+
+    def _release_claim(self, key: str, suppressed: int) -> None:
+        """Nothing was delivered, so let a later occurrence try again soon."""
+        interval = settings.ADMIN_ERROR_EMAIL_INTERVAL_SECONDS
+        _local_last_sent[key] = time.monotonic() - interval + RETRY_SECONDS
+        try:
+            cache.set(f"{CACHE_PREFIX}:sent:{key}", 1, RETRY_SECONDS)
+            if suppressed:
+                cache.set(f"{CACHE_PREFIX}:count:{key}", suppressed, interval * 24)
+        except Exception:
+            pass
 
     def _subject(self, record: logging.LogRecord) -> str:
         if record.exc_info and record.exc_info[0]:

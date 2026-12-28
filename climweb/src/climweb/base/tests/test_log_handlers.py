@@ -50,6 +50,40 @@ class ThrottledAdminEmailHandlerTests(SimpleTestCase):
         self.handler.emit(make_record("cannot reach redis://:s3cret@redis:6379/0"))
         self.assertNotIn("s3cret", mail.outbox[0].body + mail.outbox[0].subject)
 
+    def test_passwords_with_awkward_characters_are_fully_masked(self) -> None:
+        for password in ("pa'ss-tail", "pa@ss-tail", 'pa"ss-tail', "pa/ss-tail"):
+            masked = log_handlers.redact(f"cannot reach redis://:{password}@redis:6379/0")
+            self.assertEqual(masked, "cannot reach redis://:********@redis:6379/0")
+
+    def test_failed_send_is_retried(self) -> None:
+        record = make_record("too many clients")
+        with mock.patch.object(log_handlers, "RETRY_SECONDS", 0), \
+                mock.patch.object(self.handler, "handleError"):
+            with mock.patch.object(log_handlers, "mail_admins", side_effect=OSError):
+                self.handler.emit(record)
+            self.handler.emit(record)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_failed_send_is_not_retried_immediately(self) -> None:
+        with mock.patch.object(self.handler, "handleError"), \
+                mock.patch.object(log_handlers, "mail_admins", side_effect=OSError) as send:
+            self.handler.emit(make_record("too many clients"))
+            self.handler.emit(make_record("too many clients"))
+        self.assertEqual(send.call_count, 1)
+
+    def test_no_second_email_if_cache_fails_after_a_send(self) -> None:
+        self.handler.emit(make_record("too many clients"))
+        with mock.patch.object(log_handlers.cache, "add", side_effect=ConnectionError):
+            self.handler.emit(make_record("too many clients"))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_failed_repeat_count_does_not_send(self) -> None:
+        self.handler.emit(make_record("too many clients"))
+        with mock.patch.object(log_handlers.cache, "incr", side_effect=ValueError):
+            log_handlers._local_last_sent.clear()
+            self.handler.emit(make_record("too many clients"))
+        self.assertEqual(len(mail.outbox), 1)
+
     def test_still_throttles_when_the_cache_is_down(self) -> None:
         with mock.patch.object(log_handlers.cache, "add", side_effect=ConnectionError):
             self.handler.emit(make_record("too many clients"))
