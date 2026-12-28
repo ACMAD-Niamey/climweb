@@ -332,6 +332,15 @@ DBBACKUP_CONNECTORS = {
     }
 }
 
+# pg_dump and pg_restore rely on session state, which a transaction-mode pooler
+# does not keep, so backups connect to Postgres directly when a pooler is in use
+DIRECT_DATABASE_URL = env.str("DIRECT_DATABASE_URL", default="")
+if DIRECT_DATABASE_URL:
+    _direct_database = dj_database_url.parse(DIRECT_DATABASE_URL)
+    DBBACKUP_CONNECTORS["default"].update(
+        {key: _direct_database[key] for key in ("HOST", "PORT", "NAME")}
+    )
+
 DBBACKUP_CONNECTOR_MAPPING = {
     DB_ENGINE: "dbbackup.db.postgresql.PgDumpBinaryConnector",
 }
@@ -937,6 +946,9 @@ for plugin in [*CLIMWEB_PLUGIN_PACKAGE_FOLDERS]:
 CLIMWEB_LOG_LEVEL = env.str("CLIMWEB_LOG_LEVEL", "INFO")
 CLIMWEB_DATABASE_LOG_LEVEL = env.str("CLIMWEB_DATABASE_LOG_LEVEL", "ERROR")
 
+# How long before the same error is emailed to ADMINS again
+ADMIN_ERROR_EMAIL_INTERVAL_SECONDS = env.int("ADMIN_ERROR_EMAIL_INTERVAL_SECONDS", default=3600)
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -946,7 +958,16 @@ LOGGING = {
                       "message)s "
         },
     },
+    "filters": {
+        "require_debug_false": {"()": "django.utils.log.RequireDebugFalse"},
+    },
     "handlers": {
+        # Same name as Django's default handler so ours replaces it
+        "mail_admins": {
+            "level": "ERROR",
+            "filters": ["require_debug_false"],
+            "class": "climweb.base.log_handlers.ThrottledAdminEmailHandler",
+        },
         "console": {
             "class": "logging.StreamHandler",
             "formatter": "console",
@@ -956,6 +977,11 @@ LOGGING = {
         },
     },
     "loggers": {
+        # Console output comes from the root logger through propagation
+        "django": {
+            "handlers": ["mail_admins"],
+            "level": "INFO",
+        },
         "django.db.backends": {
             "handlers": ["console"],
             "level": CLIMWEB_DATABASE_LOG_LEVEL,

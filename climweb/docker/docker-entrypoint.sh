@@ -72,7 +72,9 @@ run_setup_commands_if_configured() {
         # migrate database
     if [ "$MIGRATE_ON_STARTUP" = "true" ]; then
         echo "python /climweb/web/src/climweb/manage.py migrate"
-        /climweb/web/src/climweb/manage.py migrate --noinput
+        # schema changes bypass the pooler when one is configured
+        DATABASE_URL="${DIRECT_DATABASE_URL:-$DATABASE_URL}" \
+            /climweb/web/src/climweb/manage.py migrate --noinput
     fi
 
     # Keep the editable African meteorological services directory available on

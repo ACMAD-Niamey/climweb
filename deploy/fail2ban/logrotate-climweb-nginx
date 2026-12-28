@@ -1,0 +1,11 @@
+# Copy to /etc/logrotate.d/climweb-nginx on the server and edit the path.
+/home/CHANGE_ME/climweb/cms/nginx-logs/*.log {
+    su root root
+    daily
+    rotate 7
+    compress
+    missingok
+    notifempty
+    # nginx keeps the file open, so truncate in place instead of renaming
+    copytruncate
+}

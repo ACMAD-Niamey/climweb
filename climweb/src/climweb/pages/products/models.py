@@ -837,8 +837,20 @@ class ProductItemPage(MetadataPageMixin, Page):
         product_categories = {}
         products_dict = {}
 
+        # one query for every block's item type instead of one per call
+        item_types = ProductItemType.objects.in_bulk(
+            [product.value.get("product_type") for product in self.products
+             if str(product.value.get("product_type") or "").isdigit()]
+        )
+
         for product in self.products:
-            item_type = product.value.product_item_type()
+            product_type = str(product.value.get("product_type") or "")
+            item_type = item_types.get(int(product_type)) if product_type.isdigit() else None
+            product.value.set_product_item_type(item_type)
+
+            # a deleted product type must not take the whole page down
+            if item_type is None:
+                continue
 
             # find which category this item type belongs to
             category_ids = item_type_to_categories.get(item_type.pk, [])

@@ -11,13 +11,19 @@ from wagtailiconchooser.blocks import IconChooserBlock
 class ProductItemStructValue(StructValue):
     def product_item_type(self):
         from climweb.base.models import ProductItemType
-        product_type = self.get('product_type')
-        
-        try:
-            p = ProductItemType.objects.get(pk=product_type)
-        except ObjectDoesNotExist:
-            return None
-        return p
+
+        # The page and its template ask for this many times per block; without
+        # caching each call is another query while the connection is held
+        if not hasattr(self, "_item_type"):
+            try:
+                self._item_type = ProductItemType.objects.get(pk=self.get('product_type'))
+            except ObjectDoesNotExist:
+                self._item_type = None
+        return self._item_type
+
+    def set_product_item_type(self, item_type) -> None:
+        """Prime the cache when the caller has already loaded the types."""
+        self._item_type = item_type
     
     def product_date_str(self):
         return self.get("date").isoformat()
