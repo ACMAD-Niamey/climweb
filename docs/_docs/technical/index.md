@@ -93,6 +93,7 @@ management-commands
 extending-climweb/index
 deployment
 subdomain-deployment
+production-load-and-alerts
 tls-certificates
 acmad-architecture
 operations-monitoring

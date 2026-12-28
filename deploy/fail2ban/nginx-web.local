@@ -1,0 +1,19 @@
+# Copy to /etc/fail2ban/jail.d/nginx-web.local on the server, then edit
+# logpath and ignoreip. See docs/_docs/technical/production-load-and-alerts.md
+
+[nginx-limit-req]
+enabled     = true
+port        = http,https
+# Docker's published ports bypass INPUT, so a ban there would block nothing
+chain       = DOCKER-USER
+# Pinned because nftables and UFW defaults may ignore `chain`, so bans block nothing
+banaction   = iptables-multiport
+logpath     = /home/CHANGE_ME/climweb/cms/nginx-logs/error.log
+# The container writes UTC timestamps whatever the host's timezone is
+logtimezone = UTC
+# Lenient on purpose: many users can share one public IP
+findtime    = 10m
+maxretry    = 50
+bantime     = 1h
+# Never ban Docker's own networks; add your office IP
+ignoreip    = 127.0.0.1/8 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
