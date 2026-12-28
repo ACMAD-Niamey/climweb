@@ -6,6 +6,8 @@ enabled     = true
 port        = http,https
 # Docker's published ports bypass INPUT, so a ban there would block nothing
 chain       = DOCKER-USER
+# Pinned because nftables and UFW defaults may ignore `chain`, so bans block nothing
+banaction   = iptables-multiport
 logpath     = /home/CHANGE_ME/climweb/cms/nginx-logs/error.log
 # The container writes UTC timestamps whatever the host's timezone is
 logtimezone = UTC

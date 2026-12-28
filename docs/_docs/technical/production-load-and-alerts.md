@@ -47,19 +47,32 @@ Find the busiest visitors and user agents:
 nginx writes rate-limit rejections to `cms/nginx-logs/error.log`. The server's
 fail2ban can ban the IPs that keep appearing there.
 
-1. Deploy, then confirm the file exists: `ls -l cms/nginx-logs/`
-2. Check Docker's firewall chain exists: `sudo iptables -L DOCKER-USER -n`
-3. Copy the jail and log rotation files, and edit the paths and `ignoreip`:
+**Deploy first, then add the jail.** A jail that points to a missing log file
+can stop fail2ban from reloading or restarting, which would also affect the SSH
+jail.
+
+1. Confirm the server uses the config that has the rate limit
+   (`nginx.prod.acmad.ssl.conf`):
+
+       grep NGINX_CONFIG_PROD .env
+
+2. Deploy, then confirm the log exists: `ls -l cms/nginx-logs/error.log`
+3. Check Docker's firewall chain exists: `sudo iptables -L DOCKER-USER -n`
+4. Copy the jail and log rotation files:
 
        sudo cp deploy/fail2ban/nginx-web.local /etc/fail2ban/jail.d/
        sudo cp deploy/fail2ban/logrotate-climweb-nginx /etc/logrotate.d/climweb-nginx
 
-4. Reload and check:
+5. Edit the copies: replace `CHANGE_ME` in both paths, and add your office and
+   admin public IPs to `ignoreip`.
+6. Test the configuration, reload, and check:
 
+       sudo fail2ban-client -t
        sudo fail2ban-client reload
        sudo fail2ban-client status nginx-limit-req
 
 Unban an address with `sudo fail2ban-client set nginx-limit-req unbanip <ip>`.
 
-This assumes fail2ban bans with iptables. A server using an nftables ban action
-needs a different `banaction`.
+The jail sets `banaction = iptables-multiport` itself, because a server default
+of nftables or UFW may not apply the `DOCKER-USER` chain. The SSH jail needs no
+change.
